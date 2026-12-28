@@ -26,6 +26,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.RadioGroup
 import android.widget.Switch
 import android.widget.TextView
 import java.time.LocalDateTime
@@ -56,15 +57,24 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
 
     private var location: Location? = null
     private var declination = 0f // difference between magnetic and true north here
-    private var result: SearchResult? = null
-    private var searching = false
-    private var searchFailed = false
-    private var lastSearchAt = 0L
     private var compassUnreliable = false
 
     private var skipClosed = false
-    private var chosen: Store? = null // null means: point to the nearest one
-    private var storeList: AlertDialog? = null
+
+    /** Each mode keeps its own results and pick, so switching back and forth is instant. */
+    private class ModeState {
+        var result: SearchResult? = null
+        var searching = false
+        var searchFailed = false
+        var lastSearchAt = 0L
+        var chosen: Place? = null // null means: point to the nearest one
+    }
+
+    private val states = Mode.entries.associateWith { ModeState() }
+    private var mode = Mode.STORES
+    private val state get() = states.getValue(mode)
+
+    private var placeList: AlertDialog? = null
 
     private val rotationMatrix = FloatArray(9)
     private var smoothSin = 0.0
@@ -96,13 +106,25 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
         skipClosedSwitch.setOnCheckedChangeListener { _, checked ->
             skipClosed = checked
             preferences.edit().putBoolean(SKIP_CLOSED, checked).apply()
-            lastSearchAt = 0 // the user is waiting, so search right away if needed
+            states.values.forEach { it.lastSearchAt = 0 } // the user is waiting, so search right away if needed
             searchIfNeeded()
             render()
         }
-        chooseButton.setOnClickListener { showStoreList() }
+        mode = Mode.entries.find { it.name == preferences.getString(MODE, null) } ?: Mode.STORES
+        showModeTexts()
+        findViewById<RadioGroup>(R.id.modes).apply {
+            check(if (mode == Mode.BARS) R.id.mode_bars else R.id.mode_stores)
+            setOnCheckedChangeListener { _, id ->
+                mode = if (id == R.id.mode_bars) Mode.BARS else Mode.STORES
+                preferences.edit().putString(MODE, mode.name).apply()
+                showModeTexts()
+                searchIfNeeded()
+                render()
+            }
+        }
+        chooseButton.setOnClickListener { showPlaceList() }
         nearestButton.setOnClickListener {
-            chosen = null
+            state.chosen = null
             render()
         }
 
@@ -125,7 +147,7 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
     override fun onDestroy() {
         super.onDestroy()
         network.shutdownNow()
-        storeList?.dismiss()
+        placeList?.dismiss()
     }
 
     // --- Permission ---
@@ -208,44 +230,44 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
 
     // --- Stores ---
 
-    /** A store as seen from where the user is now. */
-    private class Target(val store: Store, val distance: Float, val bearing: Float)
+    /** A place as seen from where the user is now. */
+    private class Target(val place: Place, val distance: Float, val bearing: Float)
 
-    private fun target(store: Store, here: Location): Target {
+    private fun target(place: Place, here: Location): Target {
         val out = FloatArray(2)
-        Location.distanceBetween(here.latitude, here.longitude, store.lat, store.lon, out)
-        return Target(store, out[0], out[1])
+        Location.distanceBetween(here.latitude, here.longitude, place.lat, place.lon, out)
+        return Target(place, out[0], out[1])
     }
 
-    private fun storesByDistance(): List<Target> {
+    private fun placesByDistance(): List<Target> {
         val here = location ?: return emptyList()
-        return result?.stores.orEmpty().map { target(it, here) }.sortedBy { it.distance }
+        return state.result?.places.orEmpty().map { target(it, here) }.sortedBy { it.distance }
     }
 
-    private fun nearestStore(): Target? {
+    private fun nearestPlace(): Target? {
         val suitable = suitability()
-        return storesByDistance().firstOrNull { suitable(it.store) }
+        return placesByDistance().firstOrNull { suitable(it.place) }
     }
 
     /** Stores with unknown hours are kept, since they may well be open. */
-    private fun suitability(): (Store) -> Boolean {
+    private fun suitability(): (Place) -> Boolean {
         if (!skipClosed) return { true }
         val now = LocalDateTime.now()
         return { it.schedule?.statusAt(now) !is OpenStatus.Closed }
     }
 
-    private fun showStoreList() {
+    private fun showPlaceList() {
         val now = LocalDateTime.now()
-        val stores = storesByDistance().take(30)
+        val places = placesByDistance().take(30)
         val adapter = object : ArrayAdapter<Target>(
-            this, android.R.layout.simple_list_item_2, android.R.id.text1, stores,
+            this, android.R.layout.simple_list_item_2, android.R.id.text1, places,
         ) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val row = super.getView(position, convertView, parent)
-                val item = stores[position]
-                val status = item.store.schedule?.statusAt(now)
+                val item = places[position]
+                val status = item.place.schedule?.statusAt(now)
                 row.findViewById<TextView>(android.R.id.text1).text = getString(
-                    R.string.list_row, formatDistance(item.distance), nameOf(item.store),
+                    R.string.list_row, formatDistance(item.distance), nameOf(item.place),
                 )
                 row.findViewById<TextView>(android.R.id.text2).apply {
                     text = describe(status, now)
@@ -254,10 +276,10 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
                 return row
             }
         }
-        storeList = AlertDialog.Builder(this)
-            .setTitle(R.string.choose_store)
+        placeList = AlertDialog.Builder(this)
+            .setTitle(mode.choose)
             .setAdapter(adapter) { _, index ->
-                chosen = stores[index].store
+                state.chosen = places[index].place
                 render()
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -266,38 +288,42 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
 
     private fun searchIfNeeded() {
         val here = location ?: return
-        if (searching) return
-        val known = result
+        val state = state
+        if (state.searching) return
+        val known = state.result
         if (known != null) {
             val moved = FloatArray(1)
             Location.distanceBetween(here.latitude, here.longitude, known.lat, known.lon, moved)
             val needed = Geo.needsNewSearch(
-                known.radius, StoreFinder.MAX_RADIUS, moved[0], nearestStore()?.distance,
+                known.radius, PlaceFinder.MAX_RADIUS, moved[0], nearestPlace()?.distance,
             )
             if (!needed) return
         }
         // Be gentle with the free server.
         val now = SystemClock.elapsedRealtime()
-        if (lastSearchAt != 0L && now - lastSearchAt < 30_000) return
+        if (state.lastSearchAt != 0L && now - state.lastSearchAt < 30_000) return
         search(here)
     }
 
     private fun search(here: Location) {
-        searching = true
-        searchFailed = false
-        lastSearchAt = SystemClock.elapsedRealtime()
+        // Remember what was asked for: the user may switch modes before the answer arrives.
+        val state = state
+        val filter = mode.filter
         val suitable = suitability()
+        state.searching = true
+        state.searchFailed = false
+        state.lastSearchAt = SystemClock.elapsedRealtime()
         network.execute {
             val found = try {
-                StoreFinder.search(here.latitude, here.longitude, suitable)
+                PlaceFinder.search(here.latitude, here.longitude, filter, suitable)
             } catch (e: Exception) {
-                Log.w("Liqasto", "Store search failed", e)
+                Log.w("Liqasto", "Search failed", e)
                 null
             }
             runOnUiThread {
-                searching = false
-                searchFailed = found == null
-                if (found != null) result = found
+                state.searching = false
+                state.searchFailed = found == null
+                if (found != null) state.result = found
                 render()
             }
         }
@@ -323,25 +349,33 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
 
     // --- Screen ---
 
+    private fun showModeTexts() {
+        chooseButton.setText(mode.choose)
+        skipClosedSwitch.setText(mode.skipClosed)
+        compass.contentDescription = getString(mode.compassDescription)
+    }
+
     private fun render() {
         val here = location
-        val chosen = chosen
+        val state = state
+        val result = state.result
+        val chosen = state.chosen
         val target = when {
             !hasLocationPermission() || here == null -> null
             chosen != null -> target(chosen, here)
-            else -> nearestStore()
+            else -> nearestPlace()
         }
         compass.bearing = target?.bearing
         distanceText.text = target?.let { formatDistance(it.distance) }
-        nameText.text = target?.let { nameOf(it.store) }
-        showOpenStatus(target?.store)
+        nameText.text = target?.let { nameOf(it.place) }
+        showOpenStatus(target?.place)
         detailsText.text = target?.let {
-            listOfNotNull(it.store.address, it.store.openingHours).joinToString("\n")
+            listOfNotNull(it.place.address, it.place.openingHours).joinToString("\n")
         }
 
-        val haveStores = hasLocationPermission() && here != null && !result?.stores.isNullOrEmpty()
-        chooseButton.visibility = if (haveStores) View.VISIBLE else View.GONE
-        skipClosedSwitch.visibility = if (haveStores && chosen == null) View.VISIBLE else View.GONE
+        val havePlaces = hasLocationPermission() && here != null && !result?.places.isNullOrEmpty()
+        chooseButton.visibility = if (havePlaces) View.VISIBLE else View.GONE
+        skipClosedSwitch.visibility = if (havePlaces && chosen == null) View.VISIBLE else View.GONE
         nearestButton.visibility = if (target != null && chosen != null) View.VISIBLE else View.GONE
 
         when {
@@ -353,14 +387,14 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
                 startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
             }
             location == null -> status(R.string.waiting_for_location)
-            target == null && searching -> status(R.string.searching)
-            target == null && searchFailed -> status(R.string.search_failed, R.string.try_again) {
-                location?.let { if (!searching) search(it) }
+            target == null && state.searching -> status(mode.searching)
+            target == null && state.searchFailed -> status(mode.searchFailed, R.string.try_again) {
+                location?.let { if (!state.searching) search(it) }
                 render()
             }
-            target == null && result?.radius == StoreFinder.MAX_RADIUS ->
-                status(if (result?.stores.isNullOrEmpty()) R.string.none_found else R.string.none_open)
-            target == null -> status(R.string.searching)
+            target == null && result?.radius == PlaceFinder.MAX_RADIUS ->
+                status(if (result?.places.isNullOrEmpty()) mode.noneFound else mode.noneOpen)
+            target == null -> status(mode.searching)
             target.distance < 20f -> status(R.string.arrived)
             rotationSensor == null -> status(R.string.no_compass)
             compassUnreliable -> status(R.string.calibrate)
@@ -369,23 +403,27 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
         }
     }
 
-    private fun showOpenStatus(store: Store?) {
-        openText.visibility = if (store == null) View.GONE else View.VISIBLE
-        if (store == null) return
+    private fun showOpenStatus(place: Place?) {
+        openText.visibility = if (place == null) View.GONE else View.VISIBLE
+        if (place == null) return
         val now = LocalDateTime.now()
-        val status = store.schedule?.statusAt(now)
+        val status = place.schedule?.statusAt(now)
         openText.text = describe(status, now)
         openText.setTextColor(getColor(colorOf(status)))
     }
 
-    private fun nameOf(store: Store) = store.name ?: getString(R.string.unnamed_store)
+    private fun nameOf(place: Place) = place.name ?: getString(mode.unnamed)
 
     private fun formatDistance(meters: Float) = Geo.formatDistance(meters, Locale.getDefault())
 
     private fun describe(status: OpenStatus?, now: LocalDateTime): String = when (status) {
         null -> getString(R.string.hours_unknown)
+        is OpenStatus.OpenEnded -> getString(R.string.open_ended, formatTime(status.since, now, plainWithinHours = 24))
         OpenStatus.AlwaysOpen -> getString(R.string.open_always)
-        is OpenStatus.Open -> getString(R.string.open_until, formatTime(status.until, now))
+        is OpenStatus.Open -> getString(
+            if (status.orLater) R.string.open_until_or_later else R.string.open_until,
+            formatTime(status.until, now, plainWithinHours = 24),
+        )
         is OpenStatus.Closed -> status.opensAt
             ?.let { getString(R.string.closed_until, formatTime(it, now)) }
             ?: getString(R.string.closed)
@@ -393,13 +431,14 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
 
     private fun colorOf(status: OpenStatus?): Int = when (status) {
         null -> R.color.text_muted
+        is OpenStatus.OpenEnded -> R.color.accent
         is OpenStatus.Closed -> R.color.closed
         else -> R.color.open
     }
 
-    /** "20:00", or "Mon 10:00" when it isn't within the next few hours of the same night. */
-    private fun formatTime(time: LocalDateTime, now: LocalDateTime): String {
-        val soon = time.toLocalDate() == now.toLocalDate() || time.isBefore(now.plusHours(6))
+    /** "20:00", or "Mon 10:00" when it's on another day and not within [plainWithinHours]. */
+    private fun formatTime(time: LocalDateTime, now: LocalDateTime, plainWithinHours: Long = 6): String {
+        val soon = time.toLocalDate() == now.toLocalDate() || time.isBefore(now.plusHours(plainWithinHours))
         val pattern = if (soon) "HH:mm" else "EEE HH:mm"
         return time.format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
     }
@@ -427,6 +466,7 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
     }
 
     private companion object {
+        const val MODE = "mode"
         const val SKIP_CLOSED = "skip_closed"
     }
 }
