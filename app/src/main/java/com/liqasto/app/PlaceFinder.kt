@@ -7,7 +7,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 
-data class Store(
+data class Place(
     val name: String?,
     val address: String?,
     val openingHours: String?,
@@ -18,18 +18,15 @@ data class Store(
     val schedule: OpeningHours? = openingHours?.let { OpeningHours.parse(it) }
 }
 
-/** Every known store within [radius] metres of [lat], [lon]. */
-class SearchResult(val lat: Double, val lon: Double, val radius: Float, val stores: List<Store>)
+/** Every known place within [radius] metres of [lat], [lon]. */
+class SearchResult(val lat: Double, val lon: Double, val radius: Float, val places: List<Place>)
 
-/** Finds liquor stores in OpenStreetMap through the free Overpass API. */
-object StoreFinder {
-    // To also include e.g. wine shops, change this to: ["shop"~"^(alcohol|wine)$"]
-    private const val FILTER = """["shop"="alcohol"]"""
-
+/** Finds liquor stores and bars in OpenStreetMap through the free Overpass API. */
+object PlaceFinder {
     private val RADII = listOf(2_000, 10_000, 50_000)
     val MAX_RADIUS = RADII.last().toFloat()
 
-    // Keep widening until there are a few stores to choose from.
+    // Keep widening until there are a few places to choose from.
     private const val ENOUGH = 5
 
     // The second server is only used when the first one fails.
@@ -39,14 +36,15 @@ object StoreFinder {
     )
 
     /**
-     * Widens the search until there are enough stores that are [suitable].
+     * Widens the search until there are enough places that are [suitable].
      * Blocks, so call it off the main thread.
      */
     fun search(
         lat: Double,
         lon: Double,
-        suitable: (Store) -> Boolean,
-        query: (Double, Double, Int) -> List<Store> = ::query,
+        filter: String,
+        suitable: (Place) -> Boolean,
+        query: (Double, Double, Int) -> List<Place> = { a, b, radius -> query(a, b, radius, filter) },
     ): SearchResult {
         var best: SearchResult? = null
         for (radius in RADII) {
@@ -54,18 +52,18 @@ object StoreFinder {
                 best = SearchResult(lat, lon, radius.toFloat(), query(lat, lon, radius))
             } catch (e: IOException) {
                 // A smaller search that found something is still a good answer.
-                if (best != null && best.stores.any(suitable)) return best
+                if (best != null && best.places.any(suitable)) return best
                 throw e
             }
-            if (best.stores.count(suitable) >= ENOUGH) break
+            if (best.places.count(suitable) >= ENOUGH) break
         }
         return best!!
     }
 
-    private fun query(lat: Double, lon: Double, radius: Int): List<Store> {
+    private fun query(lat: Double, lon: Double, radius: Int, filter: String): List<Place> {
         // Locale.ROOT: many languages would otherwise write 54,68 instead of 54.68
         val around = String.format(Locale.ROOT, "(around:%d,%.5f,%.5f)", radius, lat, lon)
-        val query = "[out:json][timeout:20];nwr$FILTER$around;out center;"
+        val query = "[out:json][timeout:20];nwr$filter$around;out center;"
         var failure: Exception? = null
         for (server in SERVERS) {
             try {
@@ -94,7 +92,7 @@ object StoreFinder {
         }
     }
 
-    private fun parse(json: String): List<Store> {
+    private fun parse(json: String): List<Place> {
         val root = JSONObject(json)
         // Overpass reports timeouts as a "remark" in an otherwise successful, empty answer.
         if (root.optString("remark").contains("error")) throw IOException(root.getString("remark"))
@@ -107,7 +105,7 @@ object StoreFinder {
             val tags = element.optJSONObject("tags") ?: JSONObject()
             fun tag(key: String) = tags.optString(key).ifBlank { null }
             position?.let {
-                Store(
+                Place(
                     name = tag("name") ?: tag("brand"),
                     address = tag("addr:street")?.let { street ->
                         listOfNotNull(street, tag("addr:housenumber")).joinToString(" ")

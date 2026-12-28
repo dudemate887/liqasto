@@ -48,9 +48,21 @@ class OpeningHoursTest {
         assertEquals(open(at(28, 20)), status("Sa-Mo 10:00-20:00", at(28, 12)))
     }
 
+    @Test fun openEnded() {
+        val since = OpenStatus.OpenEnded(at(28, 18))
+        assertEquals(closed(at(28, 18)), status("Mo-Su 18:00+", at(28, 17)))
+        assertEquals(since, status("Mo-Su 18:00+", at(28, 18)))
+        assertEquals(since, status("Mo-Su 18:00+", at(29, 4)))
+        assertEquals(closed(at(29, 18)), status("Mo-Su 18:00+", at(29, 5)))
+        assertEquals(OpenStatus.Open(at(29, 2), orLater = true), status("Mo-Su 18:00-02:00+", at(28, 23)))
+        assertEquals(since, status("Mo-Su 18:00-02:00+", at(29, 3)))
+        assertEquals(OpenStatus.OpenEnded(at(27, 16)), status("Mo-Sa 17:00+, Su 16:00+", at(27, 16)))
+        assertNull(OpeningHours.parse("Mo-Su 18:00"))
+    }
+
     @Test fun refusesToGuess() {
         for (text in listOf(
-            "", "PH off", "Apr-Sep 10:00-20:00", "Mo-Fr 10:00+", "sunrise-sunset", "nonsense",
+            "", "PH off", "Apr-Sep 10:00-20:00", "sunrise-sunset", "nonsense",
             "Mo-Fr 10:00-20:00 \"by appointment\"", "Mo[1] 10:00-12:00", "Mo-Fr 10:75-20:00",
         )) assertNull(text, OpeningHours.parse(text))
         assertNotNull(OpeningHours.parse("Mo-Fr 10:00-20:00;"))

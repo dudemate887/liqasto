@@ -1,30 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Liqasto</string>
-    <string name="unnamed_store">Liquor store</string>
-    <string name="attribution">Store data © OpenStreetMap contributors</string>
-    <string name="compass_description">Compass pointing to the nearest liquor store</string>
+    <string name="attribution">Map data © OpenStreetMap contributors</string>
 
-    <string name="choose_store">Choose a store</string>
     <string name="back_to_nearest">Back to nearest</string>
-    <string name="skip_closed">Skip closed stores</string>
     <string name="list_row">%1$s · %2$s</string>
-    <string name="none_open">No open liquor store found within 50 km.</string>
 
+    <string name="mode_stores">Stores</string>
+    <string name="unnamed_store">Liquor store</string>
+    <string name="choose_store">Choose a store</string>
+    <string name="skip_closed_stores">Skip closed stores</string>
+    <string name="searching_stores">Looking for liquor stores…</string>
+    <string name="search_failed_stores">Couldn\'t load stores. Check your internet connection.</string>
+    <string name="none_found_stores">No liquor store found within 50 km.</string>
+    <string name="none_open_stores">No open liquor store found within 50 km.</string>
+    <string name="compass_description_stores">Compass pointing to the liquor store</string>
+
+    <string name="mode_bars">Bars</string>
+    <string name="unnamed_bar">Unnamed bar</string>
+    <string name="choose_bar">Choose a bar</string>
+    <string name="skip_closed_bars">Skip closed bars</string>
+    <string name="searching_bars">Looking for bars…</string>
+    <string name="search_failed_bars">Couldn\'t load bars. Check your internet connection.</string>
+    <string name="none_found_bars">No bar or pub found within 50 km.</string>
+    <string name="none_open_bars">No open bar or pub found within 50 km.</string>
+    <string name="compass_description_bars">Compass pointing to the bar or pub</string>
+
+    <string name="open_until_or_later">Open until %1$s or later</string>
+    <string name="open_ended">Opened %1$s, closing time varies</string>
     <string name="open_always">Open 24/7</string>
     <string name="open_until">Open until %1$s</string>
     <string name="closed_until">Closed, opens %1$s</string>
     <string name="closed">Closed</string>
     <string name="hours_unknown">Opening hours unknown</string>
 
-    <string name="need_permission">Liqasto needs your location to find the nearest liquor store.</string>
+    <string name="need_permission">Liqasto needs your location to find liquor stores and bars near you.</string>
     <string name="allow_location">Allow location</string>
     <string name="location_off">Location is turned off on your phone.</string>
     <string name="open_settings">Open settings</string>
     <string name="waiting_for_location">Finding your location…</string>
-    <string name="searching">Looking for liquor stores…</string>
-    <string name="none_found">No liquor store found within 50 km.</string>
-    <string name="search_failed">Couldn\'t load stores. Check your internet connection.</string>
     <string name="try_again">Try again</string>
     <string name="arrived">You\'re here!</string>
     <string name="calibrate">Compass is unsure. Move your phone in a figure 8 to calibrate it.</string>
